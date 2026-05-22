@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npx shadcn@latest add button card table badge tabs input select separator skeleton dropdown-menu sheet dialog --overwrite --yes)"
+    ]
+  }
+}

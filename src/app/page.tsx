@@ -1,65 +1,156 @@
-import Image from "next/image";
+export const dynamic = 'force-dynamic'
 
-export default function Home() {
+import { getPool } from '@/lib/db'
+import { StatCard } from '@/components/dashboard/stat-card'
+import { EntregasPorMesChart, PieChartGeneric, TopEmpleadoresChart } from '@/components/dashboard/charts'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Users, FileText, DollarSign, Package, ShoppingCart, Banknote } from 'lucide-react'
+
+const MESES = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic']
+
+async function getDashboardData() {
+  const pool = await getPool()
+
+  const [
+    { recordset: [{ cnt: afiliacionesActivas }] },
+    { recordset: [{ cnt: certificadosValidos }] },
+    { recordset: [{ cnt: asignacionesAcreditadas }] },
+    { recordset: [{ cnt: entregasAgencia }] },
+    { recordset: [{ cnt: entregasSupermercado }] },
+    { recordset: [{ total: montoTotal }] },
+    { recordset: agMesData },
+    { recordset: supMesData },
+    { recordset: cajaData },
+    { recordset: carneData },
+    { recordset: topEmpleadoresData },
+  ] = await Promise.all([
+    pool.request().query(`SELECT COUNT(*) AS cnt FROM spl_afiliaciones WHERE CAST(estado AS NVARCHAR(MAX)) = 'Activa'`),
+    pool.request().query(`SELECT COUNT(*) AS cnt FROM spl_certificados_medicos WHERE CAST(estado AS NVARCHAR(MAX)) = 'Válido'`),
+    pool.request().query(`SELECT COUNT(*) AS cnt FROM spl_asignaciones_mensuales WHERE CAST(estado AS NVARCHAR(MAX)) = 'Acreditado'`),
+    pool.request().query(`SELECT COUNT(*) AS cnt FROM spl_entregas_agencia`),
+    pool.request().query(`SELECT COUNT(*) AS cnt FROM spl_entregas_supermercado`),
+    pool.request().query(`SELECT ISNULL(SUM(monto_bs), 0) AS total FROM spl_asignaciones_mensuales WHERE CAST(estado AS NVARCHAR(MAX)) = 'Acreditado'`),
+    pool.request().query(`
+      SELECT a.mes, COUNT(*) AS cnt
+      FROM spl_entregas_agencia e
+      JOIN spl_asignaciones_mensuales a ON e.asignacion_id = a.asignacion_id
+      GROUP BY a.mes ORDER BY a.mes
+    `),
+    pool.request().query(`
+      SELECT a.mes, COUNT(*) AS cnt
+      FROM spl_entregas_supermercado s
+      JOIN spl_asignaciones_mensuales a ON s.asignacion_id = a.asignacion_id
+      GROUP BY a.mes ORDER BY a.mes
+    `),
+    pool.request().query(`
+      SELECT c.sigla AS name, COUNT(*) AS value
+      FROM spl_afiliaciones af
+      JOIN spl_cajas_salud c ON af.caja_id = c.caja_id
+      GROUP BY c.sigla ORDER BY value DESC
+    `),
+    pool.request().query(`
+      SELECT tipo_carne AS name, COUNT(*) AS value
+      FROM spl_entregas_supermercado
+      GROUP BY tipo_carne ORDER BY value DESC
+    `),
+    pool.request().query(`
+      SELECT TOP 10 e.razon_social AS name, COUNT(*) AS value
+      FROM spl_afiliaciones af
+      JOIN spl_empleadores e ON af.empleador_id = e.empleador_id
+      GROUP BY e.empleador_id, e.razon_social
+      ORDER BY value DESC
+    `),
+  ])
+
+  // Construir datos de entregas por mes
+  const agenciaPorMes: Record<number, number> = {}
+  const superPorMes: Record<number, number> = {}
+  agMesData.forEach((r: { mes: number; cnt: number }) => { agenciaPorMes[r.mes] = r.cnt })
+  supMesData.forEach((r: { mes: number; cnt: number }) => { superPorMes[r.mes] = r.cnt })
+  const mesesSet = new Set([...Object.keys(agenciaPorMes), ...Object.keys(superPorMes)].map(Number))
+  const entregasMesData = Array.from(mesesSet).sort((a, b) => a - b).map(mes => ({
+    mes: MESES[mes - 1] ?? `M${mes}`,
+    agencia: agenciaPorMes[mes] ?? 0,
+    supermercado: superPorMes[mes] ?? 0,
+  }))
+
+  return {
+    afiliacionesActivas: afiliacionesActivas ?? 0,
+    certificadosValidos: certificadosValidos ?? 0,
+    asignacionesAcreditadas: asignacionesAcreditadas ?? 0,
+    entregasAgencia: entregasAgencia ?? 0,
+    entregasSupermercado: entregasSupermercado ?? 0,
+    montoTotal: Number(montoTotal ?? 0),
+    entregasMesData,
+    cajaData: cajaData as { name: string; value: number }[],
+    carneData: carneData as { name: string; value: number }[],
+    topEmpleadores: (topEmpleadoresData as { name: string; value: number }[]).map(r => ({
+      name: r.name.slice(0, 28),
+      value: r.value,
+    })),
+  }
+}
+
+export default async function DashboardPage() {
+  const data = await getDashboardData()
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="p-8 space-y-8">
+      <div>
+        <h1 className="text-2xl font-bold text-gray-900">Dashboard</h1>
+        <p className="text-gray-500 text-sm mt-1">Resumen del programa SPL — Bolivia</p>
+      </div>
+
+      <div className="grid grid-cols-2 xl:grid-cols-3 gap-4">
+        <StatCard title="Afiliaciones Activas" value={data.afiliacionesActivas.toLocaleString()} icon={Users} />
+        <StatCard title="Certificados Válidos" value={data.certificadosValidos.toLocaleString()} icon={FileText} />
+        <StatCard title="Asignaciones Acreditadas" value={data.asignacionesAcreditadas.toLocaleString()} icon={DollarSign} />
+        <StatCard title="Entregas Agencia" value={data.entregasAgencia.toLocaleString()} icon={Package} description="Productos SEDEM" />
+        <StatCard title="Entregas Supermercado" value={data.entregasSupermercado.toLocaleString()} icon={ShoppingCart} description="Productos cárnicos" />
+        <StatCard
+          title="Monto Total Distribuido"
+          value={`Bs ${data.montoTotal.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          icon={Banknote}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+      </div>
+
+      <Card className="border-orange-100">
+        <CardHeader>
+          <CardTitle className="text-base font-semibold text-gray-700">Entregas por Canal y Mes</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <EntregasPorMesChart data={data.entregasMesData} />
+        </CardContent>
+      </Card>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card className="border-orange-100">
+          <CardHeader>
+            <CardTitle className="text-base font-semibold text-gray-700">Afiliaciones por Caja de Salud</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <PieChartGeneric data={data.cajaData} title="Cajas de Salud" />
+          </CardContent>
+        </Card>
+
+        <Card className="border-orange-100">
+          <CardHeader>
+            <CardTitle className="text-base font-semibold text-gray-700">Entregas por Tipo de Carne</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <PieChartGeneric data={data.carneData} title="Tipo de Carne" />
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card className="border-orange-100">
+        <CardHeader>
+          <CardTitle className="text-base font-semibold text-gray-700">Top 10 Empleadores por Beneficiarias</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <TopEmpleadoresChart data={data.topEmpleadores} />
+        </CardContent>
+      </Card>
     </div>
-  );
+  )
 }
